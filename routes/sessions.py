@@ -8072,7 +8072,7 @@ def api_outcomes_trend():
     /api/outcomes (issue #1127 lesson). The field is named to match
     /api/quality/report-card and /api/review/*, which report the same fact.
     """
-    from clawmetry.outcome_classifier import outcome_trend
+    from clawmetry.outcome_classifier import outcome_trend, outcome_trend_since
 
     window = (request.args.get("window") or "7d").lower()
     secs = _OUTCOME_WINDOW_TO_SECS.get(window)
@@ -8088,7 +8088,7 @@ def api_outcomes_trend():
     def _iso(dt):
         return dt.isoformat().replace("+00:00", "Z")
 
-    cur_since = _iso(now - timedelta(seconds=secs))
+    cur_since = now - timedelta(seconds=secs)
     prev_since = _iso(now - timedelta(seconds=secs * 2))
 
     # One read covering BOTH windows, split in Python. Two round-trips would
@@ -8115,17 +8115,7 @@ def api_outcomes_trend():
         })
         return jsonify(payload)
 
-    current, previous = [], []
-    for r in rows:
-        ts = (r or {}).get("last_active_at") or (r or {}).get("ended_at") or ""
-        # Rows with no usable timestamp can't be placed in a period. Dropping
-        # them beats charging them to the current window, which would fake a
-        # trend out of undated backfill.
-        if not ts:
-            continue
-        (current if ts >= cur_since else previous).append(r)
-
-    payload = outcome_trend(current, previous)
+    payload = outcome_trend_since(rows, cur_since)
     payload.update({
         "window": window,
         "runtime": runtime or "all",

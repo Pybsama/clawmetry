@@ -140,6 +140,24 @@ _ISO_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 _FRAC_RE = re.compile(r"\.(\d+)")
 
 
+def _microseconds(iso: str) -> str:
+    # Python < 3.11 accepts only three or six fractional digits.
+    return _FRAC_RE.sub(lambda m: "." + (m.group(1) + "000000")[:6], iso, count=1)
+
+
+def outcome_instant(stamp):
+    """UTC activity time for a store bound or a trend row, or None if invalid."""
+    from clawmetry.native_journal import instant
+
+    if isinstance(stamp, str):
+        stamp = _microseconds(stamp.strip().upper())
+        # Older fromisoformat versions also require the colon in an offset.
+        if "T" in stamp or " " in stamp:
+            stamp = re.sub(r"([+-]\d{2})(\d{2})?$",
+                           lambda m: m[1] + ":" + (m[2] or "00"), stamp)
+    return instant(stamp)
+
+
 def _iso_to_epoch(ts: Any) -> float:
     """Best-effort ISO-8601 or numeric epoch to UTC seconds; 0.0 on failure."""
     if ts is None or isinstance(ts, bool):
@@ -157,7 +175,7 @@ def _iso_to_epoch(ts: Any) -> float:
         return 0.0
     try:
         iso = s[:-1] + "+00:00" if s.endswith(("Z", "z")) else s
-        iso = _FRAC_RE.sub(lambda m: "." + (m.group(1) + "000000")[:6], iso, count=1)
+        iso = _microseconds(iso)
         dt = datetime.fromisoformat(iso)
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=timezone.utc)
@@ -1156,6 +1174,23 @@ def _signed_delta(now: float | None, before: float | None) -> float | None:
     if now is None or before is None:
         return None
     return round(now - before, 6)
+
+
+def outcome_trend_since(rows, boundary):
+    """Split one store read at the same instant for the dashboard and snapshot."""
+    current, previous = [], []
+    for row in rows:
+        if not row:
+            continue
+        # The store uses started_at when last_active_at is NULL. Older
+        # daemons did not include started_at, so keep the ended_at fallback.
+        stamp = row.get("last_active_at")
+        if stamp is None:
+            stamp = row.get("started_at", row.get("ended_at"))
+        activity = outcome_instant(stamp)
+        if activity is not None:
+            (current if activity >= boundary else previous).append(row)
+    return outcome_trend(current, previous)
 
 
 def outcome_trend(
