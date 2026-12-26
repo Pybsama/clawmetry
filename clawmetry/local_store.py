@@ -6543,16 +6543,16 @@ class LocalStore(CustomRunsMixin, OtelExportStoreMixin, SessionContentMixin, App
 
         ``since`` / ``until`` filter on ``last_active_at`` (ISO strings).
         """
-        from clawmetry.native_journal import instant
+        from clawmetry.outcome_classifier import outcome_instant
 
         clauses: list[str] = ["agent_type = ?"]
         params: list[Any] = [agent_type]
         if since:
             clauses.append("activity_us >= epoch_us(?::TIMESTAMPTZ)")
-            params.append(instant(str(since).upper()))
+            params.append(outcome_instant(since))
         if until:
             clauses.append("activity_us <= epoch_us(?::TIMESTAMPTZ)")
-            params.append(instant(str(until).upper()))
+            params.append(outcome_instant(until))
         # Runtime scope (session_id prefix), same canonical clause as
         # query_aggregates so per-runtime outcomes reconcile with the total.
         _rt_clause, _rt_params = _runtime_session_id_clause(runtime)

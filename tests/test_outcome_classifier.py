@@ -380,6 +380,8 @@ def test_outcome_window_filters_and_orders_instants_before_limit(isolated_store)
     times = {
         "z": boundary,
         "lower": boundary.lower(),
+        "compact": "2026-10-31T13:15:00.5000+0545",
+        "short": "2026-10-31T03:30:00.500000999-04",
         "offset": "2026-10-31T13:15:00.5+05:45",
         "naive": "2026-10-31T07:30:00.500",
         "older": "2026-10-31T15:30:00.499999+08:00",
@@ -396,8 +398,9 @@ def test_outcome_window_filters_and_orders_instants_before_limit(isolated_store)
     def ids(**kwargs):
         return {row["session_id"] for row in store.query_outcomes(**kwargs)}
 
-    equal = {"z", "offset", "naive", "lower"}
-    assert ids(since=boundary, until=boundary.lower()) == equal
+    equal = {"z", "offset", "naive", "lower", "compact", "short"}
+    assert ids(since=times["short"], until=boundary.lower()) == equal
+    assert ids(since=times["compact"], until=boundary) == equal
     assert ids(until=times["offset"]) == equal | {"older"}
     assert ids(since=times["naive"]) == equal | {"newer"}
     assert ids(limit=1) == {"newer"}
