@@ -6538,7 +6538,7 @@ class LocalStore(CustomRunsMixin, OtelExportStoreMixin, SessionContentMixin, App
         """Read per-session outcome rows for the dashboard tile / drill-down.
 
         Try to classify up to 200 missing or stale outcomes inline and
-        persist the results. A missing outcome can remain NULL until a
+        persist the results. A missing or stale outcome can be NULL until a
         later read, so callers must handle unclassified sessions.
 
         ``since`` / ``until`` filter on ``last_active_at`` (ISO strings).
@@ -6590,15 +6590,11 @@ class LocalStore(CustomRunsMixin, OtelExportStoreMixin, SessionContentMixin, App
             if d.get("outcome") is None:
                 unlabeled.append(d["session_id"])
             elif _is_stale_classification(d):
-                # Written by the pre-2026-08-15 classifier, whose failure
-                # branch fired on text similarity alone and was measurably
-                # uncorrelated with reality. Re-run it so the Overview tile
-                # and every other reader of sessions.outcome stop showing
-                # fabricated failures — correcting only new sessions would
-                # leave the bogus history on screen.
-                #
-                # Self-limiting: reclassify_session_outcome stamps
-                # outcome_classified_at, so each row qualifies exactly once.
+                # An expired process state or superseded failure is not a
+                # current result. Hide it on this read if the refresh fails
+                # or falls outside the inline budget. Keep the stored row.
+                d["outcome"] = None
+                d["outcome_confidence"] = None
                 unlabeled.append(d["session_id"])
             out.append(d)
         # Inline-classify any unlabeled rows (bounded — limit kwarg above
