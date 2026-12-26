@@ -10724,7 +10724,8 @@ async function loadBrainPage(silent) {
   // Loop-signals badge (#1364) — fire-and-forget; never blocks the Brain tab.
   loadLoopSignals();
   // At-risk impact summary (issue #2008) — fire-and-forget; never blocks.
-  loadBrainAtRisk();
+  // Reuse the read started by a runtime switch. Keep background polls on schedule.
+  loadBrainAtRisk(!silent);
   // Forward-progress badge (issue #1707) — fire-and-forget; never blocks.
   loadBrainProgress();
 }
