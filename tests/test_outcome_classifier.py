@@ -309,6 +309,57 @@ def test_query_outcomes_classifies_unlabeled_rows(isolated_store):
     assert by_id["sess-bad"]["outcome"] == "failed"
 
 
+@pytest.mark.parametrize("label", ["ongoing", "waiting", "cognitive_loop", "tool_call_stuck"])
+def test_expired_outcome_waits_for_a_successful_refresh(isolated_store, monkeypatch, label):
+    ls, store = isolated_store
+    _seed_finished_session(store, sid="done")
+    store._conn.execute(
+        "UPDATE sessions SET outcome = ?, outcome_confidence = 0.9, "
+        "outcome_classified_at = 1 WHERE session_id = 'done'", [label],
+    )
+
+    with monkeypatch.context() as m:
+        m.setattr(store, "reclassify_session_outcome", lambda *a, **kw: (None, None))
+        row, = store.query_outcomes()
+    assert row["outcome"] is None
+    assert row["outcome_confidence"] is None
+    assert row["outcome_classified_at"] == 1
+    assert store._conn.execute(
+        "SELECT outcome, outcome_confidence FROM sessions WHERE session_id = 'done'"
+    ).fetchone() == (label, 0.9)
+
+    ls.invalidate_read_cache()
+    refreshed, = store.query_outcomes()
+    assert refreshed["outcome"] == "success"
+    assert refreshed["outcome_confidence"] is not None
+
+
+def test_outcome_refresh_limit_does_not_reinstate_expired_labels(isolated_store, monkeypatch):
+    from clawmetry.outcome_classifier import aggregate_outcomes
+
+    _, store = isolated_store
+    store._conn.executemany(
+        "INSERT INTO sessions (session_id, last_active_at, outcome, outcome_confidence, "
+        "outcome_classified_at, updated_at) VALUES (?, ?, 'waiting', 0.8, 1, 0)",
+        [(str(i), _recent_iso(i)) for i in range(201)],
+    )
+    calls = []
+
+    def refresh(sid, **kwargs):
+        calls.append(sid)
+        return "success", 1.0
+
+    monkeypatch.setattr(store, "reclassify_session_outcome", refresh)
+    rows = store.query_outcomes()
+    assert calls == [str(i) for i in range(200, 0, -1)]
+    assert rows[-1]["session_id"] == "0"
+    assert rows[-1]["outcome_confidence"] is None
+    counts = aggregate_outcomes(rows)
+    assert counts["total"] == 201
+    assert counts["success"] == 200
+    assert counts["unclassified"] == 1
+
+
 def test_overview_counts_one_session_with_two_requests(isolated_store, monkeypatch):
     from flask import Flask
     from routes.sessions import bp_sessions
