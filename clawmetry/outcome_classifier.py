@@ -1158,6 +1158,25 @@ def _signed_delta(now: float | None, before: float | None) -> float | None:
     return round(now - before, 6)
 
 
+def outcome_trend_since(rows, boundary):
+    """Split one store read at the same instant for the dashboard and snapshot."""
+    from clawmetry.native_journal import instant
+
+    current, previous = [], []
+    for row in rows:
+        if not row:
+            continue
+        # The store uses started_at when last_active_at is NULL. Older
+        # daemons did not include started_at, so keep the ended_at fallback.
+        stamp = row.get("last_active_at")
+        if stamp is None:
+            stamp = row.get("started_at", row.get("ended_at"))
+        activity = instant(stamp.upper() if isinstance(stamp, str) else stamp)
+        if activity is not None:
+            (current if activity >= boundary else previous).append(row)
+    return outcome_trend(current, previous)
+
+
 def outcome_trend(
     current_rows: list[dict[str, Any]],
     previous_rows: list[dict[str, Any]],

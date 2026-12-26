@@ -374,6 +374,77 @@ def test_outcome_details_distinguish_unavailable_from_empty(monkeypatch, rows, s
         }
 
 
+def test_outcome_window_filters_and_orders_instants_before_limit(isolated_store):
+    _, store = isolated_store
+    boundary = "2026-10-31T07:30:00.500000Z"
+    times = {
+        "z": boundary,
+        "lower": boundary.lower(),
+        "offset": "2026-10-31T13:15:00.5+05:45",
+        "naive": "2026-10-31T07:30:00.500",
+        "older": "2026-10-31T15:30:00.499999+08:00",
+        "newer": "2026-10-31T03:30:00.500001-04:00",
+        "bad": "not a timestamp",
+    }
+    for sid, stamp in times.items():
+        store.ingest_session({
+            "session_id": sid, "agent_type": "openclaw", "status": "errored",
+            "started_at": boundary, "last_active_at": stamp,
+        })
+    store.flush()
+
+    def ids(**kwargs):
+        return {row["session_id"] for row in store.query_outcomes(**kwargs)}
+
+    equal = {"z", "offset", "naive", "lower"}
+    assert ids(since=boundary, until=boundary.lower()) == equal
+    assert ids(until=times["offset"]) == equal | {"older"}
+    assert ids(since=times["naive"]) == equal | {"newer"}
+    assert ids(limit=1) == {"newer"}
+    rows = store.query_outcomes()
+    assert rows[-1]["session_id"] == "bad"
+    assert {r["session_id"]: r["last_active_at"] for r in rows} == times
+
+
+def test_outcome_trends_agree_with_the_store_at_the_boundary(isolated_store, monkeypatch):
+    import datetime as dt
+    from flask import Flask
+    from clawmetry import sync
+    from routes.sessions import bp_sessions
+
+    _, store = isolated_store
+    monkeypatch.setattr("routes.local_query.local_store_via_daemon", lambda *a, **kw: None)
+    start = "2026-11-01T07:30:00+00:00"
+    earlier = "2026-11-01T08:29:59+01:00"
+    for sid, active, began, ended in [
+        ("boundary", start, earlier, start),
+        ("previous", None, earlier, start),
+        ("no-end", None, start, None),
+    ]:
+        store.ingest_session({
+            "session_id": sid, "agent_type": "openclaw", "status": "errored",
+            "started_at": began, "last_active_at": active, "ended_at": ended,
+        })
+    store.flush()
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 8, 7, 30, tzinfo=dt.timezone.utc).astimezone(tz)
+
+    app = Flask(__name__)
+    app.register_blueprint(bp_sessions)
+    monkeypatch.setattr(dt, "datetime", Clock)
+    client = app.test_client()
+    summary = client.get("/api/outcomes?window=7d").get_json()
+    trend = client.get("/api/outcomes/trend?window=7d").get_json()
+    snapshot = sync._outcomes_trend_slice_for_snapshot()
+    assert summary["total"] == 2
+    for result in (trend, snapshot):
+        assert result["current"]["total"] == 2
+        assert result["previous"]["total"] == 1
+
+
 def test_outcome_drilldown_scopes_before_limiting(isolated_store, monkeypatch):
     from flask import Flask
     import routes.sessions as sessions

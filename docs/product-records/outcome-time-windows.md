@@ -27,16 +27,23 @@ period after the store has returned it.
 
 ## Design and limits
 
-Compare times in DuckDB at read time and use the same UTC convention for
-the trend split. Parsing only after the limit would lose recent sessions.
+Compare times in DuckDB in `local_store.py`. The route in `routes/sessions.py`
+and the snapshot in `sync.py` share one trend split in `outcome_classifier.py`.
+Use the session start if activity is null. Keep the end-time fallback for
+older daemon responses that lack the start field.
+
+Parsing only after the limit would lose recent sessions.
 Rewriting stored values would require a migration and change the original
 timestamps shown to users. Leave ingestion, classification, local calendar
 days, aggregation and caching policies alone.
 
 ## Checks and rollback
 
-Exercise opposite offsets, a fractional boundary, equal instants, a missing
-activity time and a one-row limit. Replay recorded sessions across the
+In `tests/test_outcome_classifier.py`, check requirements 1 and 2 with
+`test_outcome_window_filters_and_orders_instants_before_limit`. Check the
+missing-time fallback and requirement 3 with
+`test_outcome_trends_agree_with_the_store_at_the_boundary`.
+Replay recorded sessions across the
 daemon and check the summary, failure list and trend. Check the cost of a
 cold read on a large store because parsing adds work per row. Counts in a
 historical window can change. Reverting the read changes restores the

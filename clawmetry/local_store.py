@@ -6543,14 +6543,16 @@ class LocalStore(CustomRunsMixin, OtelExportStoreMixin, SessionContentMixin, App
 
         ``since`` / ``until`` filter on ``last_active_at`` (ISO strings).
         """
+        from clawmetry.native_journal import instant
+
         clauses: list[str] = ["agent_type = ?"]
         params: list[Any] = [agent_type]
         if since:
-            clauses.append("COALESCE(last_active_at, started_at, '') >= ?")
-            params.append(since)
+            clauses.append("activity_us >= epoch_us(?::TIMESTAMPTZ)")
+            params.append(instant(str(since).upper()))
         if until:
-            clauses.append("COALESCE(last_active_at, started_at, '') <= ?")
-            params.append(until)
+            clauses.append("activity_us <= epoch_us(?::TIMESTAMPTZ)")
+            params.append(instant(str(until).upper()))
         # Runtime scope (session_id prefix), same canonical clause as
         # query_aggregates so per-runtime outcomes reconcile with the total.
         _rt_clause, _rt_params = _runtime_session_id_clause(runtime)
@@ -6558,19 +6560,29 @@ class LocalStore(CustomRunsMixin, OtelExportStoreMixin, SessionContentMixin, App
             clauses.append(_rt_clause)
             params.extend(_rt_params)
         where = "WHERE " + " AND ".join(clauses)
+        # TIMESTAMPTZ assumes the host timezone for an unzoned time. Only
+        # signed offsets need conversion. Z and naive times are already UTC.
         sql = f"""
             SELECT session_id, title, last_active_at, ended_at, status,
                    cost_usd, total_tokens,
-                   outcome, outcome_confidence, outcome_classified_at
-            FROM sessions
+                   outcome, outcome_confidence, outcome_classified_at, started_at
+            FROM (
+                SELECT *, upper(COALESCE(last_active_at, started_at)) AS activity,
+                       CASE WHEN contains(substr(activity, 11), '+')
+                              OR contains(substr(activity, 11), '-')
+                            THEN epoch_us(TRY_CAST(activity AS TIMESTAMPTZ))
+                            ELSE epoch_us(TRY_CAST(activity AS TIMESTAMP))
+                       END AS activity_us
+                FROM sessions
+            )
             {where}
-            ORDER BY COALESCE(last_active_at, started_at) DESC NULLS LAST
+            ORDER BY activity_us DESC NULLS LAST
             LIMIT ?
         """  # nosec B608 - the only interpolation is {where}, every clause joined into it is a string literal in this method (the runtime scope comes from `_runtime_session_id_clause`, whose three shapes are literals); every caller value binds as a ? placeholder
         params.append(int(limit))
         cols = ["session_id", "title", "last_active_at", "ended_at",
                 "status", "cost_usd", "total_tokens",
-                "outcome", "outcome_confidence", "outcome_classified_at"]
+                "outcome", "outcome_confidence", "outcome_classified_at", "started_at"]
         out: list[dict[str, Any]] = []
         unlabeled: list[str] = []
         for r in self._fetch(sql, params):

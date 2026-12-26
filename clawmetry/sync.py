@@ -8081,7 +8081,7 @@ def _outcomes_trend_slice_for_snapshot(runtime: str | None = None) -> dict:
     """
     try:
         from clawmetry import local_store as _ls_tr
-        from clawmetry.outcome_classifier import outcome_trend
+        from clawmetry.outcome_classifier import outcome_trend_since
         from datetime import datetime as _dt, timedelta as _td, timezone as _tz
 
         now = _dt.now(_tz.utc)
@@ -8089,17 +8089,11 @@ def _outcomes_trend_slice_for_snapshot(runtime: str | None = None) -> dict:
         def _iso(delta_days):
             return (now - _td(days=delta_days)).isoformat().replace("+00:00", "Z")
 
-        cur_since = _iso(7)
+        cur_since = now - _td(days=7)
         rows = _ls_tr.get_store().query_outcomes(
             agent_type="openclaw", since=_iso(14), runtime=runtime,
             limit=4000) or []
-        current, previous = [], []
-        for r in rows:
-            ts = (r or {}).get("last_active_at") or (r or {}).get("ended_at") or ""
-            if not ts:
-                continue
-            (current if ts >= cur_since else previous).append(r)
-        payload = outcome_trend(current, previous)
+        payload = outcome_trend_since(rows, cur_since)
         payload["window"] = "7d"
         payload["runtime"] = runtime or "all"
         payload["store_available"] = True
