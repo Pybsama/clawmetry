@@ -374,6 +374,32 @@ def test_outcome_details_distinguish_unavailable_from_empty(monkeypatch, rows, s
         }
 
 
+def test_impact_scopes_sessions_before_the_scan_limit(isolated_store, monkeypatch):
+    from flask import Flask
+    from routes.sessions import bp_sessions
+
+    _, store = isolated_store
+    monkeypatch.setattr("routes.local_query.local_store_via_daemon", lambda *a, **kw: None)
+    # A busy runtime must not squeeze the selected one out of the 500-row scan.
+    with store._write_lock:
+        store._conn.execute(
+            "INSERT INTO sessions (session_id, last_active_at, outcome, updated_at) "
+            "SELECT 'codex:' || i, ?, 'success', 0 FROM range(500) AS t(i)", [_recent_iso(20)],
+        )
+    _seed_finished_session(store, sid="goose:one", ok=False, with_error=True)
+    app = Flask(__name__)
+    app.register_blueprint(bp_sessions)
+    client = app.test_client()
+
+    def impact(query):
+        return client.get("/api/outcomes/impact?window=1h" + query).get_json()
+
+    assert impact("&runtime=goose")["total_sessions_in_window"] == 1
+    assert impact("&runtime=openclaw")["total_sessions_in_window"] == 0
+    assert impact("&runtime=codex")["total_sessions_in_window"] == 500
+    assert impact("") == impact("&runtime=all")
+
+
 def test_outcome_window_filters_and_orders_instants_before_limit(isolated_store):
     _, store = isolated_store
     boundary = "2026-10-31T07:30:00.500000Z"

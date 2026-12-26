@@ -172,6 +172,8 @@ _brainSSE.close();
 def app_activity_setup():
     app = SCRIPT.with_name('app.js').read_text()
     brain = app[app.index('function _startBrainSSE() {'):app.index('\nfunction _stopBrainSSE()')]
+    impact = app[app.index('async function loadBrainAtRisk('):app.index('\n// Forward-progress badge')]
+    scope = app[app.index('function _outcomeRuntimeQuery()'):app.index('// Drill-down: lazy-load')]
     loader = app[app.index('window.cmLoadPersistedBrain ='):app.index('\nasync function loadBrainPage')]
     flow = app[app.index('function _flowActivityStatus(message) {'):app.index('\nfunction _populateFlowSkills()')]
     visibility = app[app.index('(function _installSSEVisibilityGuard() {'):app.index('\nasync function resolvePrimaryModelFallback()')]
@@ -195,7 +197,13 @@ function renderBrainFilterChips(){}
 function _buildSourcesList(){return [];}
 function loadBrainPage(){}
 function loadLoopSignals(){auxCalls++;return Promise.resolve();}
-function loadBrainAtRisk(){auxCalls++;return Promise.resolve();}
+const riskCard={style:{}}, riskChips={appendChild(){}}, riskReads=[];
+const fetchActivity=global.fetch;
+global.fetch=(url,...args)=>{
+ if(!url.startsWith('/api/outcomes/impact'))return fetchActivity(url,...args);
+ return new Promise(resolve=>riskReads.push({url,resolve}));
+};
+document.createElement=()=>({style:{}});
 function loadBrainProgress(){auxCalls++;return Promise.resolve();}
 function _brainTypeToFlowTool(){return null;}
 function escHtml(value){return String(value).replace(/</g,'&lt;').replace(/>/g,'&gt;');}
@@ -205,10 +213,11 @@ function _flowPulseInbound(){inbound++;}
 function addFlowFeedItem(label){_flowFeedItems.push(label);visible=_flowFeedItems.slice();shownFlowCount=flowStats.events;}
 function clearToolStream(){_flowFeedItems=[];visible=[];flowStats.events=0;}
 function updateFlowStats(){}
-document.getElementById=id=>id==='flow-activity-status'?flowStatus:null;document.querySelector=()=>({});
+document.getElementById=id=>({'flow-activity-status':flowStatus,
+ 'brain-at-risk-card':riskCard,'brain-at-risk-chips':riskChips})[id];document.querySelector=()=>({});
 Object.defineProperty(window,'_brainSSE',{get:()=>_brainSSE,set:v=>_brainSSE=v});
 Object.defineProperty(window,'_flowBrainSse',{get:()=>_flowBrainSse,set:v=>_flowBrainSse=v});
-''' + brain + '\n' + loader + '\n' + flow + '\n' + visibility
+''' + brain + '\n' + scope + '\n' + impact + '\n' + loader + '\n' + flow + '\n' + visibility
     return setup
 
 
@@ -227,10 +236,34 @@ await tick();assert(hits.slice(1).every(url=>url.includes('runtime=claude_code')
 assert.deepEqual(visible,[]);
 if(window._cmCurrentTab==='brain'){
  assert.equal(_brainFilter,'all');assert.equal(_brainTypeFilter,'tool');
- assert.equal(auxCalls,3);start();await Promise.resolve();assert.equal(auxCalls,3);
+ assert.deepEqual(riskReads.map(x=>x.url),[
+  '/api/outcomes/impact?window=1h&runtime=codex',
+  '/api/outcomes/impact?window=1h&runtime=claude_code',
+ ]);
+ assert.equal(auxCalls,2);start();await Promise.resolve();
+ assert.equal(auxCalls,2);assert.equal(riskReads.length,2);
 }
 window._cmCurrentTab='guard';cmActivityVisibilityChanged();assert.equal(timers.size,0);
 '''.replace('__PANE__', pane), app_activity_setup())
+
+
+def test_brain_impact_discards_late_counts_after_switching_back():
+    run(r'''
+async function finish(i,count){
+ riskReads[i].resolve({ok:true,json:async()=>({impacts:{'crash-loop':count}})});
+ for(let j=0;j<5;j++)await Promise.resolve();
+}
+cmLoadPersistedBrain();
+rt='goose';cmLoadPersistedBrain();await finish(1,1);
+assert.equal(riskCard.style.display,'');
+rt='codex';cmLoadPersistedBrain();
+assert.equal(riskCard.style.display,'none');
+await finish(2,0);await finish(0,2);
+assert.equal(riskCard.style.display,'none');
+rt='all';_refreshOutcomeScope();
+assert.equal(riskReads[3].url,'/api/outcomes/impact?window=1h');
+assert.equal(auxCalls,2);
+''', app_activity_setup())
 
 
 def test_flow_cached_reconnect_deduplicates_and_does_not_pulse_historical_tools():

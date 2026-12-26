@@ -2540,7 +2540,9 @@ function _outcomeRuntimeQuery() {
 }
 
 function _refreshOutcomeScope() {
-  if (_cmCurrentTab !== 'overview' || window.CM_ARCHIVE_ONLY) return;
+  if (window.CM_ARCHIVE_ONLY) return;
+  if (_cmCurrentTab === 'brain' && !_brainRange && !document.hidden) loadBrainAtRisk(true);
+  if (_cmCurrentTab !== 'overview') return;
   var summary = document.getElementById('outcome-tile-summary');
   if (summary && summary._cmOutcomeQuery !== _outcomeRuntimeQuery()) loadOutcomeTile();
 }
@@ -7809,6 +7811,12 @@ function applyBrainCustomRange() {
 }
 
 function _enterBrainHistoryMode() {
+  // The impact card describes the last live hour, not the selected range.
+  var impact = document.getElementById('brain-at-risk-card');
+  if (impact) {
+    impact.style.display = 'none';
+    impact._cmImpactRead = null;
+  }
   // Freeze the live machinery, then fetch the window.
   try { if (typeof _stopBrainSSE === 'function') _stopBrainSSE(); } catch (e) {}
   if (typeof _brainRefreshTimer !== 'undefined' && _brainRefreshTimer) {
@@ -10551,11 +10559,13 @@ window.cmLoadPersistedBrain = function () {
   if (_brainRange || document.hidden || _cmCurrentTab !== 'brain') return;
   var runtime = typeof _cmRuntimeFilter === 'function' ? _cmRuntimeFilter() : '';
   if (!_brainSSE || _brainSSE.readyState === 2 || _brainActivityRuntime !== runtime) _startBrainSSE();
+  // A pending badge read for another runtime must not delay this card.
+  loadBrainAtRisk(true);
   // Keep the existing badges available without adding a second activity
   // poller or re-reading them on every quiet replay/reconnect.
   if (!_brainAuxPending && Date.now() - _brainAuxLastLoaded >= 30000) {
     _brainAuxLastLoaded = Date.now();
-    _brainAuxPending = Promise.allSettled([loadLoopSignals(), loadBrainAtRisk(), loadBrainProgress()])
+    _brainAuxPending = Promise.allSettled([loadLoopSignals(), loadBrainProgress()])
       .finally(function () { _brainAuxPending = null; });
   }
 };
@@ -10723,14 +10733,25 @@ async function loadBrainPage(silent) {
 // Fetch /api/outcomes/impact?window=1h and render the "Sessions at risk"
 // card on the Brain tab (issue #2008). Called fire-and-forget from
 // loadBrainPage(). Hides the card when all impact counts are zero.
-async function loadBrainAtRisk() {
+async function loadBrainAtRisk(throttle) {
   var card = document.getElementById('brain-at-risk-card');
   var chips = document.getElementById('brain-at-risk-chips');
   if (!card || !chips) return;
   try {
-    var r = await fetch('/api/outcomes/impact?window=1h');
+    var query = _outcomeRuntimeQuery();
+    var previous = card._cmImpactRead;
+    if (!previous || previous.query !== query) {
+      card.style.display = 'none';
+    } else if (throttle && Date.now() - previous.started < 30000) {
+      return;
+    }
+    var read = {query: query, started: Date.now()};
+    card._cmImpactRead = read;
+    var r = await fetch('/api/outcomes/impact?window=1h' + query);
     if (!r.ok) return;
     var d = await r.json();
+    // Switching away and back can leave two reads for the same runtime.
+    if (card._cmImpactRead !== read || _outcomeRuntimeQuery() !== query) return;
     var counts = (d && d.impacts) || {};
     var _IMPACT_META = {
       'crash-loop':    {icon: '🔁', label: 'Crash loop'},
