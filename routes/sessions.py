@@ -8187,6 +8187,7 @@ def api_outcomes_impact():
     Query params:
       window     — 1h / 1d (default) / 7d / 30d
       agent_type — default openclaw
+      runtime    — optional session runtime to select before the scan limit
       limit      — max sessions to classify (default 50, cap 50)
     """
     from clawmetry.outcome_classifier import (
@@ -8207,6 +8208,7 @@ def api_outcomes_impact():
         "query_outcomes",
         agent_type=agent_type,
         since=since,
+        runtime=request.args.get("runtime") or None,
         limit=500,
     ) or []
 
